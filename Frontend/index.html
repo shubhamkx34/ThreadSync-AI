@@ -168,6 +168,8 @@ textarea::placeholder { color: var(--muted); }
 .spacer { flex: 1; }
 .send-button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: var(--accent-text); }
 .send-button:disabled { background: var(--panel-2); color: var(--muted); cursor: default; }
+.mic-button.listening { color: #ff5c5c; animation: pulse 1.2s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
 .disclaimer { margin-top: .6rem; text-align: center; font-size: .7rem; color: var(--muted); }
 
 /* Model picker (opens upward from the typing bar) */
@@ -235,6 +237,7 @@ dialog::backdrop { background: rgba(0,0,0,.7); }
   <symbol id="icon-warn"  viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z"/><path d="M12 9v4M12 17h.01"/></symbol>
   <symbol id="icon-spark" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M17 5h4"/></symbol>
   <symbol id="icon-user"  viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="icon-mic"   viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></symbol>
 </svg>
 
 <!-- =====================================================================
@@ -288,6 +291,7 @@ dialog::backdrop { background: rgba(0,0,0,.7); }
           <div class="model-menu" id="modelMenu" role="listbox" aria-label="Model"></div>
         </div>
 
+        <button class="icon-button mic-button" id="micButton" title="Voice input" aria-label="Voice input"><svg class="icon"><use href="#icon-mic"/></svg></button>
         <button class="send-button" id="sendButton" title="Send" aria-label="Send" disabled><svg class="icon"><use href="#icon-up"/></svg></button>
       </div>
     </div>
@@ -388,7 +392,7 @@ try {                                       // restore the last model the user p
 /* =====================================================================
    3. SMALL HELPERS
    ===================================================================== */
-const icon = name => `<svg class="icon"><use href="#icon-${name}"/></svg>`;
+const icon = name => `<svg class="icon"><use href="#icon-\${name}"/></svg>`;
 const currentTime = () => new Date().toTimeString().slice(0, 5);   // "20:39"
 
 /** Make text safe to put inside HTML (so model output can never inject tags). */
@@ -429,9 +433,9 @@ function renderInline(line) {
     return '\uE000' + (savedCode.length - 1) + '\uE001';
   });
   html = html
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*])\*(?!\s)([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+\vert{}mailto:[^\s)]+)\)/g, '<a href="\$2" target="_blank" rel="noopener noreferrer">\$1</a>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>\$1</strong>')
+    .replace(/(^|[^*])\*(?!\s)([^*\n]+?)\*(?!\*)/g, '\$1<em>\$2</em>');
   return html.replace(/\uE000(\d+)\uE001/g, (_, i) => savedCode[i]);   // put the code back
 }
 
@@ -439,7 +443,7 @@ function renderInline(line) {
 function renderMarkdown(source) {
   const lines = source.replace(/\r/g, '').split('\n');
   const html = [];
-  const splitRow = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const splitRow = row => row.trim().replace(/^\||\|\$/g, '').split('|').map(c => c.trim());
   let i = 0, match;
 
   while (i < lines.length) {
@@ -455,7 +459,7 @@ function renderMarkdown(source) {
       continue;
     }
 
-    if ((match = /^\u2699\uFE0F?\s*\*?Using\s+(.+?)\.\.\.\*?\s*$/.exec(line))) {   // "⚙️ *Using rag_tool...*"
+    if ((match = /^\u2699\uFE0F?\s*\*?Using\s+(.+?)\.\.\.\*?\s*\$/.exec(line))) {   // "⚙️ *Using rag_tool...*"
       html.push(`<div><span class="tool-chip">${icon('tool')}Using ${escapeHtml(match[1])}…</span></div>`);
       i++; continue;
     }
@@ -466,7 +470,7 @@ function renderMarkdown(source) {
       i++; continue;
     }
 
-    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { html.push('<hr>'); i++; continue; }   // divider
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*\$/.test(line)) { html.push('<hr>'); i++; continue; }   // divider
 
     if (/^>/.test(line)) {                                                 // > quote
       const quote = [];
@@ -475,12 +479,12 @@ function renderMarkdown(source) {
       continue;
     }
 
-    if (line.includes('|') && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1] || '')) {   // | table |
+    if (line.includes('|') && /^\s*\|?[\s:|-]+\|[\s:|-]*\$/.test(lines[i + 1] || '')) {   // | table |
       const header = splitRow(line), rows = [];
       i += 2;                                                              // skip header + separator
       while (i < lines.length && lines[i].trim() && lines[i].includes('|')) rows.push(splitRow(lines[i++]));
       const th = header.map(c => `<th>${renderInline(c)}</th>`).join('');
-      const body = rows.map(r => `<tr>${r.map(c => `<td>${renderInline(c)}</td>`).join('')}</tr>`).join('');
+      const body = rows.map(r => `<tr>${r.map(c => `<td>\${renderInline(c)}</td>`).join('')}</tr>`).join('');
       html.push(`<div class="table-wrap"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`);
       continue;
     }
@@ -795,6 +799,70 @@ $('newChatButton').onclick = startNewChat;
 $('openArchitectureButton').onclick = () => els.dialog.showModal();
 $('closeArchitectureButton').onclick = () => els.dialog.close();
 els.dialog.addEventListener('click', e => { if (e.target === els.dialog) els.dialog.close(); });   // click the dark backdrop
+
+/* =====================================================================
+   10.5 SPEECH RECOGNITION (Web Speech API)
+   ===================================================================== */
+(() => {
+  const micButton = $('micButton');
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    micButton.onclick = () => showToast('Speech recognition is not supported in this browser.');
+    return;
+  }
+
+  const recognition = new SpeechRecognition();
+  recognition.lang = 'en-US';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+
+  let isListening = false;
+  let baseText = '';
+
+  recognition.onstart = () => {
+    isListening = true;
+    micButton.classList.add('listening');
+    micButton.title = 'Stop listening';
+    micButton.setAttribute('aria-label', 'Stop listening');
+  };
+
+  recognition.onresult = event => {
+    let transcript = '';
+    for (let i = 0; i < event.results.length; i++) {
+      transcript += event.results[i][0].transcript;
+    }
+    els.input.value = baseText ? `${baseText} ${transcript}` : transcript;
+    resizeInput();
+    updateSendButton();
+  };
+
+  recognition.onerror = event => {
+    if (event.error !== 'aborted') showToast(`Voice input error: ${event.error}`);
+  };
+
+  recognition.onend = () => {
+    isListening = false;
+    micButton.classList.remove('listening');
+    micButton.title = 'Voice input';
+    micButton.setAttribute('aria-label', 'Voice input');
+    els.input.focus();
+  };
+
+  micButton.onclick = () => {
+    if (isListening) {
+      recognition.stop();
+    } else {
+      baseText = els.input.value.trim();
+      recognition.start();
+    }
+  };
+
+  els.sendButton.addEventListener('click', () => { if (isListening) recognition.abort(); }, true);
+  els.input.addEventListener('keydown', e => {
+    if (isListening && e.key === 'Enter' && !e.shiftKey && !e.isComposing) recognition.abort();
+  }, true);
+})();
 
 /* =====================================================================
    11. START-UP
