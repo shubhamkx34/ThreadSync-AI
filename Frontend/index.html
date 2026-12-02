@@ -317,11 +317,12 @@ const CONFIG = {
     resume:  '/chat/resume',
   },
   models: [
-    { id: 'openai/gpt-oss-120b',   label: 'GPT-OSS 120B',          provider: 'Groq'   },
-    { id: 'openai/gpt-oss-20b',    label: 'GPT-OSS 20B',           provider: 'Groq'   },
-    { id: 'gemini-3.6-flash',      label: 'Gemini 3.6 Flash',      provider: 'Google' },
+    { id: 'openai/gpt-oss-120b',   label: 'GPT-OSS 120B', provider: 'Groq'   },
+    { id: 'openai/gpt-oss-20b',    label: 'GPT-OSS 20B', provider: 'Groq'   },
+    { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'Nemotron 3 Ultra', provider: 'Nvidia' },
+    { id: 'nvidia/nemotron-3.5-lightning:free', label: 'Nemotron 3.5 Lightning', provider: 'Nvidia' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google' },
     { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', provider: 'Google' },
-    { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', provider: 'Google' },
   ],
   defaultModel: 'openai/gpt-oss-120b',
   text: {

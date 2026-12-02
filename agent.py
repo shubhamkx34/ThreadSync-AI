@@ -6,6 +6,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AI
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from tools_feature import search_tool, get_stock_price, get_weather_data
 from langgraph.prebuilt import ToolNode, tools_condition
 from langchain_core.messages import trim_messages
@@ -29,14 +30,21 @@ DEFAULT_MODEL = "openai/gpt-oss-120b"
 def get_llm(model_id):
     if "gemini" in model_id.lower(): # If the model string contains "gemini", use the Google provider
         return ChatGoogleGenerativeAI(model=model_id, google_api_key=os.getenv("GOOGLE_API_KEY"))
+    if "nvidia" in model_id.lower():
+        return ChatOpenAI(
+            model=model_id,
+            base_url="https://openrouter.ai/api/v1",
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+        )
     return ChatGroq(model=model_id)    # Otherwise, use the Groq provider
 
 ALLOWED_MODELS={
     "GPT-OSS 120B": "openai/gpt-oss-120b",
-    "Gemini 3.6 Flash": "gemini-3.6-flash",
+    "Gemini 4 Hydrogen": "gemini-4-hydrogen",
     "Gemini 3.5 Flash-Lite": "gemini-3.5-flash-lite",
-    "Gemini 3.1 Flash-Lite": "gemini-3.1-flash-lite",
-     "GPT-OSS 20B": "openai/gpt-oss-20b"
+    "Nemotron 3.5 Lightning":"nvidia/nemotron-3.5-lightning:free",
+    "GPT-OSS 20B": "openai/gpt-oss-20b",
+    "Nemotron 3 Ultra":"nvidia/nemotron-3-ultra-550b-a55b:free"
 }
 
 # LLM + Tools Connection:
