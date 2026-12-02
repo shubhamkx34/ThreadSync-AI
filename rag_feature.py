@@ -18,7 +18,7 @@ from langchain_openai import OpenAIEmbeddings
 embeddings_model = OpenAIEmbeddings(
     openai_api_base="https://openrouter.ai/api/v1",
     openai_api_key=openrouter_api_key,
-    model="nvidia/nemotron-3-embed-1b:free",
+    model="nvidia/nemotron-3.5-embed-8b:free",
     check_embedding_ctx_length=False # skips that check and sends your plain text straight to OpenRouter
 )
 
