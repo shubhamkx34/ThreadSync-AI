@@ -70,6 +70,16 @@ def chat_node(state: ChatState, config: RunnableConfig):
         "Do not invent information from the uploaded document. "
         "If the user asks about a PDF but no document is available, ask them to upload a PDF. "
         "After receiving a tool result, provide a clear and helpful final answer."
+        "- Never use Markdown tables for web search results or news summaries. Format each item as a bullet point: `- **[Headline](URL)** (*Date*) — 1-sentence summary.`\n"
+        
+       "Response formatting rules:\n"
+        "- Use clean, standard Markdown only. Never output raw HTML tags like `<br>`, `<b>`, or `<div>`.\n"
+        "- Always put a blank line before and after headings, lists, tables, and code blocks.\n"
+        "- Start with a concise 1-sentence direct summary or answer.\n"
+        "- For multi-field details (PDFs, forms, resumes, or web search findings), organize information under `###` headings using bullet points with **Bold Labels:**.\n"
+        "- Use Markdown tables only for compact, uniform metrics (stock quotes, weather data, or side-by-side comparisons) with one short value per cell.\n"
+        "- Format any cited web sources as clickable Markdown links: `[Title](https://...)`.\n"
+        "- Keep responses scannable; avoid long walls of text.\n\n"
     )
     
     # Keep recent conversation history within a token limit
