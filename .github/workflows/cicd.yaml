@@ -207,6 +207,7 @@ jobs:
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
           LANGSMITH_AGENT_ID: ${{ secrets.LANGSMITH_AGENT_ID }}
           LANGSMITH_AGENT_ENVIRONMENT: ${{ secrets.LANGSMITH_AGENT_ENVIRONMENT }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
         run: |
           docker run -d \
@@ -225,6 +226,7 @@ jobs:
             -e LANGSMITH_API_KEY \
             -e LANGSMITH_AGENT_ID \
             -e LANGSMITH_AGENT_ENVIRONMENT \
+            -e DATABASE_URL \
             "${IMAGE_PATH}:main"
 
       - name: Verify container is running

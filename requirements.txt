@@ -7,7 +7,6 @@ langchain-openai
 python-dotenv
 pydantic
 streamlit
-langgraph-checkpoint-sqlite
 langchain-google-genai
 langchain-tavily
 tavily-python
@@ -22,3 +21,7 @@ jinja2
 python-multipart
 docx2txt
 langchain-mcp-adapters
+
+langgraph-checkpoint-postgres
+psycopg[binary]
+psycopg_pool

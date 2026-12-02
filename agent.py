@@ -6,8 +6,6 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AI
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langgraph.checkpoint.sqlite import SqliteSaver
-import sqlite3
 from tools_feature import search_tool, get_stock_price, get_weather_data
 from langgraph.prebuilt import ToolNode, tools_condition
 from langchain_core.messages import trim_messages
@@ -17,6 +15,10 @@ from HITL_feature import purchase_stock
 from pathlib import Path
 import certifi
 from langchain_core.runnables import RunnableConfig
+
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg_pool import ConnectionPool
+from psycopg.rows import dict_row
 
 os.environ["SSL_CERT_FILE"]=certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"]=certifi.where()
@@ -102,11 +104,18 @@ def chat_node(state: ChatState, config: RunnableConfig):
 tool_node = ToolNode(tools)
 
 # Memory Persistence: A MemorySaver checkpointer (an in-memory storage tool) is attached to the compiled graph, allowing the backend to save and recall conversation snapshots.
-db_folder = Path("Data")
-db_folder.mkdir(exist_ok=True)
-db_path = db_folder / "threadsync.db"
-Connection = sqlite3.connect(database=str(db_path), check_same_thread=False)
-checkpoint = SqliteSaver(Connection)
+DATABASE_URL = os.getenv("DATABASE_URL")
+pool = ConnectionPool(
+    conninfo=DATABASE_URL,
+    max_size=10,
+    kwargs={
+        "autocommit": True,
+        "row_factory": dict_row,
+        "prepare_threshold": 0,
+    },
+)
+checkpoint = PostgresSaver(pool)
+checkpoint.setup()
 
 
 # Graph Node Structures:
