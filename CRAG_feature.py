@@ -297,16 +297,21 @@ crag_app = g.compile()
 @tool
 def rag_tool(query: str) -> str:
     """
-    Search and retrieve information from the currently uploaded PDF document 
-    (such as a resume, report, invoice, payment receipt, or any other file).
-    Always call this tool whenever the user asks about personal details, payments, 
-    amounts, reports, or any specific data that could be inside an uploaded file, 
-    even if a different document was discussed earlier in the chat.
+    Run Corrective RAG (CRAG) on the currently uploaded PDF document stored in
+    PostgreSQL (PGVector) to retrieve information from resumes, reports, invoices,
+    receipts, or any uploaded file.
+
+    Internally, this tool retrieves matching PDF chunks, grades their relevance,
+    automatically triggers a web search fallback if the PDF chunks are irrelevant
+    or ambiguous, and refines the context down to only relevant sentences.
+
+    Always call this tool whenever the user asks about an uploaded PDF, document,
+    personal details, payments, reports, or specific file data, even if a different
+    document was discussed earlier in the chat.
 
     Args:
-        query: The search query or keywords to look up in the PDF.
+        query: The question or search query to evaluate against the PDF and web fallback.
     """
-      
     result = crag_app.invoke({"question": query})
     refined = result.get("refined_context", "").strip()
 
