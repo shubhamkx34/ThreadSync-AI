@@ -23,7 +23,7 @@ load_dotenv()
 os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
-app = FastAPI()
+app = FastAPI(telemetry={"tracing": False, "metrics": False, "logs": False})
 
 # Automatically detect templates or Frontend directory
 TEMPLATE_DIR = "templates" if Path("templates").exists() else ("Frontend" if Path("Frontend").exists() else "templates")
