@@ -22,7 +22,7 @@ try:
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from langgraph.types import Command
 
-    from rag_feature import ingest_rag_document
+    from CRAG_feature import ingest_rag_document
     # Added ALLOWED_MODELS and DEFAULT_MODEL to support model switching[cite: 1, 2]
     from agent import chatbot, checkpoint, get_all_threads, ALLOWED_MODELS, DEFAULT_MODEL 
 except Exception as exc:  # noqa: BLE001

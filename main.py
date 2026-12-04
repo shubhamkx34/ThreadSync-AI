@@ -16,7 +16,7 @@ from langgraph.types import Command
 
 # Import your LangGraph backend functions
 from agent import chatbot, checkpoint, get_all_threads
-from rag_feature import ingest_rag_document
+from CRAG_feature import ingest_rag_document
 
 # Load environment variables and set SSL certs for external APIs
 load_dotenv()
