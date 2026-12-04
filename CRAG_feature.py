@@ -3,7 +3,7 @@ import re
 from typing import List, TypedDict
 from pydantic import BaseModel
 from langchain_groq import ChatGroq
-from langchain_community.vectorstores import FAISS
+from langchain_postgres.vectorstores import PGVector
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
@@ -18,6 +18,19 @@ load_dotenv()
 llmModel = ChatGroq(model='openai/gpt-oss-120b')
 openrouter_api_key = os.environ["OPENROUTER_API_KEY"]
 
+#****************************************************************************************************************************
+# PostgreSQL vector Database Connection 
+
+raw_db_url = os.environ["DATABASE_URL"]
+if raw_db_url.startswith("postgres://"):
+    CONNECTION_STRING = raw_db_url.replace("postgres://", "postgresql+psycopg://", 1)
+elif raw_db_url.startswith("postgresql://"):
+    CONNECTION_STRING = raw_db_url.replace("postgresql://", "postgresql+psycopg://", 1)
+else:
+    CONNECTION_STRING = raw_db_url
+
+COLLECTION_NAME = "threadsync_pdfVector"
+
 #*****************************************************************************************************************************
 # Emebedding Model :
 from langchain_openai import OpenAIEmbeddings
@@ -30,26 +43,31 @@ embeddings_model = OpenAIEmbeddings(
 )
 
 #*****************************************************************************************************************************
-# Builds and saves the database :
+# function that accepts the location of a PDF file on system    and saves Vectors :
 def ingest_rag_document(file_path):
-    DB_PATH = "faiss_db"
     loader = PyPDFLoader(file_path)
     docs = loader.load()
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     chunks = splitter.split_documents(docs)
-    vector_store = FAISS.from_documents(chunks, embeddings_model)
-    vector_store.save_local("faiss_DB")
+    PGVector.from_documents(
+    documents=chunks,
+    embedding=embeddings_model,
+    collection_name=COLLECTION_NAME,
+    connection=CONNECTION_STRING,
+    pre_delete_collection=True,
+    use_jsonb=True,
+)
+  
 
 #*****************************************************************************************************************************
-# Loads the database for searching :
+# Loads the database Vectors for searching :
 def get_retriever():
-    DB_PATH = "faiss_DB"
-    # Loads the saved database from your hard drive back into active Python memory, using allow_dangerous_deserialization=True to grant permission to read the local file.
-    vector_store = FAISS.load_local(   
-            folder_path=DB_PATH,
-            embeddings=embeddings_model,
-            allow_dangerous_deserialization=True
-        )
+    vector_store = PGVector(
+    embeddings=embeddings_model, # Uses the same embedding model to convert user queries into vectors for similarity matching.
+    collection_name=COLLECTION_NAME,
+    connection=CONNECTION_STRING,
+    use_jsonb=True,
+)
     
     retriever = vector_store.as_retriever(
         search_type="similarity",
@@ -57,6 +75,13 @@ def get_retriever():
     )
 
     return retriever
+
+
+#*****************************************************************************************************************************
+# Retrieve
+def retrieve_node(state: State) -> State:
+    q = state["question"]
+    return {"docs": get_retriever().invoke(q)}
 
 
 #*****************************************************************************************************************************
@@ -76,16 +101,9 @@ class State(TypedDict):
     web_docs: List[Document]
 
     
-    
 #*****************************************************************************************************************************
 UPPER_TH = 0.7
 LOWER_TH = 0.3
-
-#*****************************************************************************************************************************
-# Retrieve
-def retrieve_node(state: State) -> State:
-    q = state["question"]
-    return {"docs": get_retriever().invoke(q)}
 
 
 #*****************************************************************************************************************************
@@ -288,9 +306,7 @@ def rag_tool(query: str) -> str:
     Args:
         query: The search query or keywords to look up in the PDF.
     """
-    if not os.path.exists("faiss_DB"):
-        return "No PDF document has been uploaded yet. Please ask the user to upload a PDF."
-
+      
     result = crag_app.invoke({"question": query})
     refined = result.get("refined_context", "").strip()
 

@@ -22,6 +22,7 @@ python-multipart
 docx2txt
 langchain-mcp-adapters
 
+langchain-postgres
 langgraph-checkpoint-postgres
 psycopg[binary]
 psycopg_pool
