@@ -76,14 +76,6 @@ def get_retriever():
 
     return retriever
 
-
-#*****************************************************************************************************************************
-# Retrieve
-def retrieve_node(state: State) -> State:
-    q = state["question"]
-    return {"docs": get_retriever().invoke(q)}
-
-
 #*****************************************************************************************************************************
 # CRAG State
 class State(TypedDict):
@@ -99,6 +91,13 @@ class State(TypedDict):
     refined_context: str
     
     web_docs: List[Document]
+
+
+#*****************************************************************************************************************************
+# Retrieve
+def retrieve_node(state: State) -> State:
+    q = state["question"]
+    return {"docs": get_retriever().invoke(q)}
 
     
 #*****************************************************************************************************************************
