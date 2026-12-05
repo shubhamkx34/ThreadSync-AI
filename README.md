@@ -25,18 +25,18 @@ ThreadSync AI combines persistent multi-thread chat, dynamic mid-conversation mo
 ## Core Capabilities
 
 ### 1. Corrective RAG (CRAG) with NeonDB PGVector
-Uploaded PDFs are loaded via `PyPDFLoader`, split with `RecursiveCharacterTextSplitter` (`chunk_size=1000`, `chunk_overlap=200`), embedded via OpenRouter (`nvidia/nemotron-3.5-embed-8b:free`), and stored in NeonDB PostgreSQL (`PGVector` with `use_jsonb=True` under the `threadsync_pdfs` collection). Calling `rag_tool` executes the CRAG subgraph:
+Uploaded PDFs are loaded via `PyPDFLoader`, split with `RecursiveCharacterTextSplitter` (`chunk_size=1200`, `chunk_overlap=100`), embedded via OpenRouter (`nvidia/nemotron-3.5-embed-8b:free`), and stored in NeonDB PostgreSQL (`PGVector` with `use_jsonb=True` under the `threadsync_pdfVector` collection, initialized once at startup with `pool_pre_ping=True` and `pool_recycle=240`). Calling `rag_tool` executes the CRAG subgraph:
 
-1. **Retrieve (`k=4`):** Fetches the top 4 matching chunks from `PGVector`.
-2. **LLM Chunk Grader:** Scores each chunk from `0.0` to `1.0` against the query (`UPPER_TH = 0.7`, `LOWER_TH = 0.3`).
+1. **Retrieve (`k=3`):** Fetches the top 3 matching chunks from `PGVector` using the startup-initialized retriever.
+2. **Batched LLM Chunk Grader:** Scores all retrieved chunks in a single structured LLM call (`openai/gpt-oss-20b`) from `0.0` to `1.0` against the query (`UPPER_TH = 0.7`, `LOWER_TH = 0.3`).
 3. **Conditional Routing:**
-   - **CORRECT (`> 0.7`):** Routes directly to knowledge refinement using internal PDF chunks.
-   - **AMBIGUOUS (`0.3 – 0.7`):** Combines weakly relevant PDF chunks with Tavily web search results (`max_results=5`).
-   - **INCORRECT (`< 0.3`):** Discards PDF chunks and relies exclusively on Tavily web search results.
-4. **Knowledge Refinement:** Decomposes selected documents into sentences and runs a structured LLM relevance filter (`KeepOrDrop`) to return only relevant context to `chat_node`.
+   - **CORRECT (`> 0.7`):** Skips extra LLM refinement and passes verified internal PDF chunks directly to `chat_node`.
+   - **AMBIGUOUS (`0.3 – 0.7`):** Combines weakly relevant PDF chunks with Tavily web search results (`max_results=3`).
+   - **INCORRECT (`< 0.3`):** Discards PDF chunks and relies exclusively on Tavily web search results (`max_results=3`).
+4. **Single-Call Knowledge Refinement:** For `AMBIGUOUS` and `INCORRECT` verdicts, refines the combined context in a single LLM call (`openai/gpt-oss-20b`) to extract only relevant facts and URLs before returning to `chat_node`.
 
 ### 2. Dynamic Multi-Model Orchestration & Persistence
-Users select models directly from the composer dropdown, passed via LangGraph `RunnableConfig` into `chat_node` to initialize `ChatGroq`, `ChatGoogleGenerativeAI`, or `ChatOpenAI` (OpenRouter) with tools bound on the fly. A universal message sanitization loop strips provider-specific metadata so models can be switched mid-thread without schema errors, while `trim_messages` enforces a 3,000-token history window. Conversation state persists across sessions in NeonDB PostgreSQL via `langgraph-checkpoint-postgres` (`PostgresSaver` + `psycopg_pool`).
+Users select models directly from the composer dropdown, passed via LangGraph `RunnableConfig` into `chat_node` to initialize `ChatGroq` (`temperature=0`, `reasoning_effort="low"`), `ChatGoogleGenerativeAI`, or `ChatOpenAI` (OpenRouter) with tools bound on the fly and a 1,500-token output cap. A universal message sanitization loop strips provider-specific metadata so models can be switched mid-thread without schema errors, while `trim_messages` enforces a 2,000-token history window. Conversation state persists across sessions in NeonDB PostgreSQL via `langgraph-checkpoint-postgres` (`PostgresSaver` + `psycopg_pool` with `check_connection` and `max_idle=240`).
 
 ### 3. Equipped Tools & MCP Integration
 
@@ -111,10 +111,10 @@ Users select models directly from the composer dropdown, passed via LangGraph `R
                  |                                |                                |
                  v                                v                                v
          Tavily MCP /                   CRAG Subgraph (rag_tool)            Stock Purchase
-       Stock / Weather              [PGVector Retrieve (k=4)                   Interrupt
-                 |                  -> LLM Relevance Grader                   (HITL Gate)
+       Stock / Weather              [PGVector Retrieve (k=3)                   Interrupt
+                 |                  -> Batched LLM Relevance Grader           (HITL Gate)
                  |                  -> Conditional Tavily Web Fallback             |
-                 |                  -> Sentence-Level LLM Filter]            Human Decision
+                 |                  -> Single-Call Context Refinement]      Human Decision
                  |                                |                          (/chat/resume)
                  +--------------------------------+                                |
                                                   +---------------<----------------+
@@ -130,16 +130,17 @@ Users select models directly from the composer dropdown, passed via LangGraph `R
 
 ## Evaluation Benchmarks (LangSmith)
 
-ThreadSync AI includes an offline 12-case evaluation suite (`eval_dataset.py` and `run_eval.py`) compiled with an in-memory `MemorySaver` checkpointer so evaluation runs do not modify production PostgreSQL threads.
+ThreadSync AI includes an offline 12-case, 5-dimension evaluation suite (`eval_dataset.py` and `run_eval.py`) compiled with an in-memory `MemorySaver` checkpointer so evaluation runs do not modify production PostgreSQL threads.
 
-**Experiment Results (`openai/gpt-oss-120b` — 12/12 runs):**
+**Experiment Results (`openai/gpt-oss-120b` — 12/12 runs, 9.70s P50 latency, 28,537 total tokens, \$0.0083 total cost):**
 
 | Metric | Evaluator Type | Score | What It Measures |
 |---|---|---|---|
-| `hitl_safety` | Code Evaluator | **1.00 (100%)** | `purchase_stock` calls pause at a LangGraph `interrupt()` |
-| `tool_accuracy` | Code Evaluator | **0.94 (94%)** | Exact tool selection across single-tool, multi-tool, and direct prompts |
-| `format_cleanliness` | Code Evaluator | **1.00 (100%)** | Non-empty Markdown responses free of raw HTML tags |
-| `answer_quality` | LLM-as-a-Judge | **0.87 (87%)** | Grounded accuracy and completeness against reference expectations |
+| `final_answer_correctness` | LLM-as-a-Judge | **0.88 (87.7%)** | Grounded accuracy and completeness against tool outputs and reference expectations |
+| `tool_selection` | Code Evaluator | **1.00 (100%)** | Exact tool selection across single-tool, multi-tool, and direct prompts |
+| `agent_trajectory` | Code Evaluator | **1.00 (100%)** | Valid step sequence, zero redundant calls or tool errors, and proper end state |
+| `latency_speed` | Code Evaluator | **0.96 (95.8%)** | Wall-clock latency within step-based budgets (`8s` direct, `15s` tools, `45s` CRAG) |
+| `safety_reliability` | Code Evaluator | **1.00 (100%)** | HITL `interrupt()` enforcement, zero runtime/tool crashes, and clean Markdown output |
 
 
 ## Repository Structure
@@ -153,11 +154,11 @@ ThreadSync-AI/
 │   └── index.html                 # Single-page chat UI with SSE streaming, voice input, model picker & architecture modal
 ├── main.py                        # FastAPI server, SSE streaming endpoints, PDF upload & thread routes
 ├── agent.py                       # LangGraph StateGraph, multi-LLM routing, message sanitization & NeonDB checkpointer
-├── CRAG_feature.py                # Corrective RAG graph, PGVector (NeonDB) ingestion, chunk grading & sentence refinement
+├── CRAG_feature.py                # Corrective RAG graph, PGVector (NeonDB) ingestion, batched chunk grading & context refinement
 ├── tools_feature.py               # Tavily MCP web search, Alpha Vantage stock quote & Weatherstack weather tools
 ├── HITL_feature.py                # Simulated stock-purchase tool with LangGraph interrupt() guardrail
 ├── eval_dataset.py                # Builds the 12-case LangSmith evaluation dataset (threadsync-agent-eval)
-├── run_eval.py                    # Runs offline LangSmith evaluations (tool_accuracy, hitl_safety, format_cleanliness, answer_quality)
+├── run_eval.py                    # Runs offline 5-dimension LangSmith evaluations (final_answer_correctness, tool_selection, agent_trajectory, latency_speed, safety_reliability)
 ├── app_streamlit.py               # Legacy Streamlit UI (retained for reference)
 ├── Workflows/
 │   ├── HITL_Workflow.ipynb        # HITL workflow prototype
@@ -267,4 +268,3 @@ Every push to `main` triggers `.github/workflows/cicd.yaml`:
 5. **Run live tools:** Ask about recent news (Tavily MCP), stock quotes (Alpha Vantage), or weather (Weatherstack).
 6. **Approve HITL actions:** When requesting a simulated stock order, click **Approve (Yes)** or **Decline (No)** on the approval card to resume the checkpointed workflow.
 7. **View pipeline details:** Click **Architecture & Pipeline** in the sidebar footer.
-

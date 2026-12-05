@@ -23,20 +23,9 @@ from psycopg.rows import dict_row
 
 os.environ["SSL_CERT_FILE"]=certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"]=certifi.where()
-
 load_dotenv()
 
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-def get_llm(model_id):
-    if "gemini" in model_id.lower(): # If the model string contains "gemini", use the Google provider
-        return ChatGoogleGenerativeAI(model=model_id, google_api_key=os.getenv("GOOGLE_API_KEY"))
-    if "nvidia" in model_id.lower():
-        return ChatOpenAI(
-            model=model_id,
-            base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
-        )
-    return ChatGroq(model=model_id)    # Otherwise, use the Groq provider
 
 ALLOWED_MODELS={
     "GPT-OSS 120B": "openai/gpt-oss-120b",
@@ -47,6 +36,31 @@ ALLOWED_MODELS={
     "Nemotron 3 Ultra":"nvidia/nemotron-3-ultra-550b-a55b:free"
 }
 
+#*************************************************************************************************************************************
+def get_llm(model_id):
+    if "gemini" in model_id.lower(): # If the model string contains "gemini", use the Google provider
+        return ChatGoogleGenerativeAI(
+            model=model_id,
+            google_api_key=os.getenv("GOOGLE_API_KEY"),
+            max_output_tokens=1500,
+            max_retries=3)
+    
+    if "nvidia" in model_id.lower():
+        return ChatOpenAI(
+            model=model_id,
+            base_url="https://openrouter.ai/api/v1",
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+            max_tokens=1500,
+        )
+    
+    return ChatGroq(
+        model=model_id,
+        temperature=0,
+        reasoning_effort="low",
+        max_tokens=1500)    # Otherwise, use the Groq provider
+
+#*************************************************************************************************************************************
+
 # LLM + Tools Connection:
 tools = [search_tool, get_stock_price,get_weather_data, rag_tool, purchase_stock] # tool list
 
@@ -54,6 +68,7 @@ from langgraph.graph.message import add_messages
 class ChatState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 
+#*************************************************************************************************************************************
 # Nodes 1 : message history sent to the AI
 def chat_node(state: ChatState, config: RunnableConfig):
 
@@ -70,7 +85,7 @@ def chat_node(state: ChatState, config: RunnableConfig):
             "Human-in-the-Loop (HITL) trade guardrails, speech-to-text voice input, persistent thread memory, "
             "and LangSmith evaluation.\n\n"
             "Tools & routing:\n"
-            "- `rag_tool` (CRAG): ALWAYS call fresh for any PDF, document, resume, report, invoice, or file question (never guess from chat history). Grades PDF chunks and auto-falls back to web search if insufficient.\n"
+            "- `rag_tool` (CRAG): Call at most ONCE per user turn using a clear, self-contained query for any PDF/document question. Never call `rag_tool` repeatedly in the same turn; answer from its first result.\n"
             "- `search_tool` (MCP): Current events, news, and web searches.\n"
             "- `get_stock_price`: Live stock quotes.\n"
             "- `get_weather_data`: Current weather.\n"
@@ -89,7 +104,7 @@ def chat_node(state: ChatState, config: RunnableConfig):
     # Keep recent conversation history within a token limit
     recent_messages = trim_messages(
         state["messages"],
-        max_tokens=3000,
+        max_tokens=2000,
         token_counter=count_tokens_approximately,
         strategy="last",
         start_on="human",
@@ -114,6 +129,7 @@ def chat_node(state: ChatState, config: RunnableConfig):
     
     return {'messages': [response]}
 
+#*************************************************************************************************************************************
 # Nodes 2 - tool node
 tool_node = ToolNode(tools)
 
@@ -122,6 +138,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 pool = ConnectionPool(
     conninfo=DATABASE_URL,
     max_size=10,
+    max_idle=240,
     check=ConnectionPool.check_connection,
     kwargs={
         "autocommit": True,
@@ -129,6 +146,8 @@ pool = ConnectionPool(
         "prepare_threshold": 0,
     },
 )
+
+#*************************************************************************************************************************************
 checkpoint = PostgresSaver(pool)
 checkpoint.setup()
 
@@ -147,6 +166,8 @@ graph.add_edge("tools", "chat_node")    # Send the contents provided by Tools to
 
 chatbot = graph.compile(checkpointer=checkpoint)    
 
+
+#*************************************************************************************************************************************
 # Helper function for Streamlit frontend to list all the threads in the Chatlist Sidebar
 def get_all_threads():
     all_threads = set()

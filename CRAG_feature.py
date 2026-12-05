@@ -3,6 +3,7 @@ import re
 from typing import List, TypedDict
 from pydantic import BaseModel
 from langchain_groq import ChatGroq
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_postgres.vectorstores import PGVector
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -15,7 +16,12 @@ from langchain_tavily import TavilySearch
 
 # Loading API-Keys :
 load_dotenv()
-llmModel = ChatGroq(model='openai/gpt-oss-120b')
+llmModel = ChatGroq(
+    model="openai/gpt-oss-20b",
+    temperature=0,
+    reasoning_effort="low",
+    max_tokens=512,
+)
 openrouter_api_key = os.environ["OPENROUTER_API_KEY"]
 
 #****************************************************************************************************************************
@@ -43,42 +49,36 @@ embeddings_model = OpenAIEmbeddings(
 )
 
 #*****************************************************************************************************************************
-# function that accepts the location of a PDF file on system    and saves Vectors :
-def ingest_rag_document(file_path):
-    loader = PyPDFLoader(file_path)
-    docs = loader.load()
-    splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
-    chunks = splitter.split_documents(docs)
-    PGVector.from_documents(
-    documents=chunks,
-    embedding=embeddings_model,
-    collection_name=COLLECTION_NAME,
-    connection=CONNECTION_STRING,
-    pre_delete_collection=True,
-    use_jsonb=True,
-)
-  
-
-#*****************************************************************************************************************************
-# Loads the database Vectors for searching :
-def get_retriever():
-    vector_store = PGVector(
-    embeddings=embeddings_model, # Uses the same embedding model to convert user queries into vectors for similarity matching.
+# function that accepts the location of a PDF file on system and saves Vectors :
+vector_store = PGVector(
+    embeddings=embeddings_model,
     collection_name=COLLECTION_NAME,
     connection=CONNECTION_STRING,
     use_jsonb=True,
     engine_args={
+#  Tests a connection with a lightweight query before using it, automatically discarding and replacing dead connections.        
         "pool_pre_ping": True,
+# Closes and refreshes any connection in the pool once it reaches 240 seconds (4 minutes) old so it never goes stale.        
         "pool_recycle": 240,
+
     },
 )
-    
-    retriever = vector_store.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": 4}
-    )
 
-    return retriever
+retriever = vector_store.as_retriever(
+    search_type="similarity",
+    search_kwargs={"k": 3},
+)
+
+def ingest_rag_document(file_path):
+    loader = PyPDFLoader(file_path)
+    docs = loader.load()
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1200, chunk_overlap=100)
+    chunks = splitter.split_documents(docs)
+
+    vector_store.delete_collection()
+    vector_store.create_collection()
+    vector_store.add_documents(chunks)
+
 
 #*****************************************************************************************************************************
 # CRAG State
@@ -100,8 +100,7 @@ class State(TypedDict):
 #*****************************************************************************************************************************
 # Retrieve
 def retrieve_node(state: State) -> State:
-    q = state["question"]
-    return {"docs": get_retriever().invoke(q)}
+    return {"docs": retriever.invoke(state["question"])}
 
     
 #*****************************************************************************************************************************
@@ -112,40 +111,33 @@ LOWER_TH = 0.3
 #*****************************************************************************************************************************
 # Score-based doc evaluator
 class DocEvalScore(BaseModel):
-    score: float
-    reason: str
+    scores: List[float]
 
-doc_eval_prompt = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            "You are a strict retrieval evaluator for RAG.\n"
-            "You will be given ONE retrieved chunk and a question.\n"
-            "Return a relevance score in [0.0, 1.0].\n"
-            "- 1.0: chunk alone is sufficient to answer fully/mostly\n"
-            "- 0.0: chunk is irrelevant\n"
-            "Be conservative with high scores.\n"
-            "Also return a short reason.\n"
-            "Output JSON only.",
-        ),
-        ("human", "Question: {question}\n\nChunk:\n{chunk}"),
-    ]
-)
+doc_eval_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Score each chunk from 0.0 (irrelevant) to 1.0 (relevant). Return JSON with one score per chunk."),
+    ("human", "Question: {question}\n\nChunks:\n{chunks}"),
+])
 
 doc_eval_chain = doc_eval_prompt | llmModel.with_structured_output(DocEvalScore)
 
 def eval_each_doc_node(state: State) -> State:
     q = state["question"]
-    scores: List[float] = []
+    docs = state["docs"]
+
+    # 1. Combine all chunks into one text block
+    all_chunks = ""
+    for i in range(len(docs)):
+        all_chunks += f"Chunk {i + 1}: {docs[i].page_content[:700]}\n\n"
+
+    # 2. Score all chunks in 1 LLM call
+    out = doc_eval_chain.invoke({"question": q, "chunks": all_chunks})
+    scores = out.scores
+
+    # 3. Keep chunks that scored above LOWER_TH
     good: List[Document] = []
-
-    for d in state["docs"]:
-        out = doc_eval_chain.invoke({"question": q, "chunk": d.page_content})
-        scores.append(out.score)
-
-        # Keep any doc above LOWER_TH as "weakly relevant"
-        if out.score > LOWER_TH:
-            good.append(d)
+    for i in range(len(docs)):
+        if i < len(scores) and scores[i] > LOWER_TH:
+            good.append(docs[i])
 
     # CORRECT: at least one doc > UPPER_TH
     if any(s > UPPER_TH for s in scores):
@@ -172,7 +164,7 @@ def eval_each_doc_node(state: State) -> State:
 
 #*****************************************************************************************************************************
 # Web search 
-tavily = TavilySearch(max_results=5)
+tavily = TavilySearch(max_results=3)
 
 def web_search_node(state: State) -> State:
 
@@ -185,7 +177,7 @@ def web_search_node(state: State) -> State:
 
         title = r.get("title", "")
         url = r.get("url", "")
-        content = r.get("content", "") or r.get("snippet", "")
+        content = (r.get("content", "") or r.get("snippet", ""))[:700]
         
         text = f"TITLE: {title}\nURL: {url}\nCONTENT:\n{content}"
 
@@ -194,70 +186,41 @@ def web_search_node(state: State) -> State:
     return {"web_docs": web_docs}
 
 #*****************************************************************************************************************************
-# -----------------------------
-# KNOWLEDGE REFINEMENT
-# Sentence-level DECOMPOSER
-# -----------------------------
-def decompose_to_sentences(text: str) -> List[str]:
-    text = re.sub(r"\s+", " ", text).strip()
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    return [s.strip() for s in sentences if len(s.strip()) > 20]
+# REFINING PROCESS
 
+refine_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Keep only the facts and URLs from the context that answer the question. Be concise."),
+    ("human", "Question: {question}\n\nContext:\n{context}"),
+])
 
-# -----------------------------
-# FILTER (LLM judge)
-# -----------------------------
-class KeepOrDrop(BaseModel):
-    keep: bool
-
-
-filter_prompt = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            "You are a strict relevance filter.\n"
-            "Return keep=true only if the sentence directly helps answer the question.\n"
-            "Use ONLY the sentence. Output JSON only.",
-        ),
-        ("human", "Question: {question}\n\nSentence:\n{sentence}"),
-    ]
-)
-
-filter_chain = filter_prompt | llmModel.with_structured_output(KeepOrDrop)
-
-
-# Knowledge refinement
-# (CORRECT => internal only)
-# (INCORRECT => web only)
-# (AMBIGUOUS => internal + web)
-
+refine_chain = refine_prompt | llmModel
 def refine(state: State) -> State:
     q = state["question"]
 
+    # Skip extra LLM call when PDF chunks are already verified CORRECT
     if state.get("verdict") == "CORRECT":
-        docs_to_use = state["good_docs"]
-    elif state.get("verdict") == "INCORRECT":
+        context = ""
+        for d in state["good_docs"]:
+            context += d.page_content + "\n\n"
+        return {"refined_context": context[:3500].strip()}
+
+    if state.get("verdict") == "INCORRECT":
         docs_to_use = state["web_docs"]
     else:  # AMBIGUOUS
         docs_to_use = state["good_docs"] + state["web_docs"]
 
-    context = "\n\n".join(d.page_content for d in docs_to_use).strip()
+    context = ""
+    for d in docs_to_use:
+        context += d.page_content + "\n\n"
+    context = context[:3500]
 
-    strips = decompose_to_sentences(context)
+    response = refine_chain.invoke({"question": q, "context": context})
+    refined_context = response.text.strip()
 
-    kept: List[str] = []
-    for s in strips:
-        if filter_chain.invoke({"question": q, "sentence": s}).keep:
-            kept.append(s)
+    if state.get("verdict") == "INCORRECT" and refined_context:
+        refined_context = "[Web Fallback Result]\n" + refined_context
 
-    refined_context = "\n".join(kept).strip()
-
-    return {
-        "strips": strips,
-        "kept_strips": kept,
-        "refined_context": refined_context,
-    }
-
+    return {"refined_context": refined_context}
 
 #*****************************************************************************************************************************
 # Routing

@@ -89,8 +89,8 @@ def run_threadsync_agent(inputs: dict) -> dict:
             content_str = msg.content if isinstance(msg.content, str) else str(msg.content)
             trajectory.append(f"tool_result:{tool_name}")
             if getattr(msg, "status", None) == "error":
-                tool_errors.append(f"{tool_name}: {content_str[:150]}")
-            tool_outputs.append(f"[{tool_name}]: {content_str[:600]}")
+                tool_errors.append(f"{tool_name}: {content_str[:300]}")
+            tool_outputs.append(f"[{tool_name}]: {content_str[:3000]}")
 
     if interrupted:
         trajectory.append("hitl_interrupt")
