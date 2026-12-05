@@ -122,6 +122,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 pool = ConnectionPool(
     conninfo=DATABASE_URL,
     max_size=10,
+    check=ConnectionPool.check_connection,
     kwargs={
         "autocommit": True,
         "row_factory": dict_row,

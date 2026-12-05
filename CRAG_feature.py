@@ -67,6 +67,10 @@ def get_retriever():
     collection_name=COLLECTION_NAME,
     connection=CONNECTION_STRING,
     use_jsonb=True,
+    engine_args={
+        "pool_pre_ping": True,
+        "pool_recycle": 240,
+    },
 )
     
     retriever = vector_store.as_retriever(
